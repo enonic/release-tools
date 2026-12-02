@@ -169,6 +169,14 @@ artifactIds.each { sourceArtifactId ->
     }
 }
 
+tasks.register( 'removeOptionalChecksums', Delete ) {
+    description = 'Remove checksums that Maven Central does not require'
+    dependsOn 'publish'
+    delete fileTree( layout.buildDirectory.dir( "staging-deploy-batch${batch}" ) ) {
+        include '**/*.sha256', '**/*.sha512'
+    }
+}
+
 tasks.named( "jreleaserDeploy" ) {
-    dependsOn( "publish" )
+    dependsOn( "publish", "removeOptionalChecksums" )
 }
