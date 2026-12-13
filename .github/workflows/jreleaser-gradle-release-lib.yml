@@ -23,14 +23,35 @@ env:
   JRELEASER_MAVENCENTRAL_PASSWORD: ${{ secrets.JRELEASER_MAVENCENTRAL_PASSWORD }}
   JRELEASER_GPG_PASSPHRASE: ${{ secrets.JRELEASER_GPG_PASSPHRASE }}
 
-concurrency:
-  group: jreleaser
-  cancel-in-progress: false
+# No concurrency group: GitHub keeps only one pending run per group and cancels the older
+# pending one, which dropped all but the last of several dispatches. Publishes are instead
+# serialized by the wait step below, in dispatch (run id) order.
 
 jobs:
   release-to-central-portal:
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      actions: read # list earlier publish runs
     steps:
+      - name: Wait for earlier Maven Central publishes
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          # At most one publish at a time (lib and xp workflows). Runs older than 6 hours are
+          # ignored so a stuck run cannot block the queue forever.
+          while true; do
+            older=$(for wf in jreleaser-gradle-release-lib.yml jreleaser-gradle-release-xp.yml; do
+              for st in in_progress queued pending waiting requested; do
+                gh api "repos/${{ github.repository }}/actions/workflows/$wf/runs?status=$st&per_page=100" \
+                  --jq '.workflow_runs[] | select(.id < ${{ github.run_id }} and ((.created_at | fromdate) > (now - 21600))) | .id'
+              done
+            done | sort -u | wc -l)
+            [ "$older" -eq 0 ] && break
+            echo "Waiting for $older earlier publish run(s)..."
+            sleep 30
+          done
+
       - name: Checkout
         uses: actions/checkout@v3
 
