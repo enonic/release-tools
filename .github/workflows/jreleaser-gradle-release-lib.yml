@@ -39,17 +39,20 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           # At most one publish at a time (lib and xp workflows). Runs older than 6 hours are
-          # ignored so a stuck run cannot block the queue forever.
+          # ignored so a stuck run cannot block the queue forever. One API call per poll: every
+          # waiting run polls, and the API rate limit is shared by the whole installation.
           while true; do
-            older=$(for wf in jreleaser-gradle-release-lib.yml jreleaser-gradle-release-xp.yml; do
-              for st in in_progress queued pending waiting requested; do
-                gh api "repos/${{ github.repository }}/actions/workflows/$wf/runs?status=$st&per_page=100" \
-                  --jq '.workflow_runs[] | select(.id < ${{ github.run_id }} and ((.created_at | fromdate) > (now - 21600))) | .id'
-              done
-            done | sort -u | wc -l)
-            [ "$older" -eq 0 ] && break
-            echo "Waiting for $older earlier publish run(s)..."
-            sleep 30
+            since=$(date -u -d '6 hours ago' +%Y-%m-%dT%H:%M:%SZ)
+            if older=$(gh api "repos/${{ github.repository }}/actions/runs?event=workflow_dispatch&created=>=$since&per_page=100" \
+                --jq '[.workflow_runs[]
+                       | select(.path | test("jreleaser-gradle-release-(lib|xp)\\.yml$"))
+                       | select(.status != "completed" and .id < ${{ github.run_id }})] | length'); then
+              [ "$older" -eq 0 ] && break
+              echo "Waiting for $older earlier publish run(s)..."
+            else
+              echo "Could not list runs; waiting before retrying"
+            fi
+            sleep 90
           done
 
       - name: Checkout
